@@ -44,7 +44,20 @@ def get_fitting(trial_id: int, _=Depends(allow())):
     with transaction() as conn:
         selected = arcade_book.trial(conn, trial_id)
         span = arcade_book.span(conn, selected["span_id"])
-        return {"fitting": selected, "span": span, "readings": field_checks.readings(conn, trial_id)}
+        all_readings = field_checks.readings(conn, trial_id)
+        return {
+            "fitting": selected,
+            "span": span,
+            "readings": all_readings,
+            "excluded_tickets": [
+                {
+                    "field_ticket": reading["field_ticket"],
+                    "exclusion_reason": reading["exclusion_reason"],
+                }
+                for reading in all_readings
+                if not reading["counts_for_signoff"]
+            ],
+        }
 
 
 @router.post("/fittings/{trial_id}/readings", status_code=201)

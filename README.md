@@ -18,7 +18,7 @@ curl -fsS http://127.0.0.1:18421/openapi.json
 
 `.env.example` 中的 `GATEWAY_PORT`、`BACKEND_PORT`、`DB_PORT` 可改宿主机端口。`DB_PASSWORD` 和 `JWT_SECRET` 用于本地演示，`SEED_DEMO` 控制启动 seed。`DEMO_ADMIN_PASSWORD`、`DEMO_OPERATOR_PASSWORD`、`DEMO_VIEWER_PASSWORD` 可覆盖首次建号密码。停止服务可运行 `docker compose down`。
 
-修改源码后可运行 `docker compose up -d --build --wait backend worker gateway` 重建三个应用服务。Python 3.11 依赖见 `backend/requirements.txt`，DDL 位于 `backend/migrations/`，领域路由、存储规则及模型在 `backend/domain/`，JWT、审计和任务队列在 `backend/core/`。项目采用 MIT 许可。
+修改源码后可运行 `docker compose up -d --build --wait backend worker gateway` 重建三个应用服务。Python 3.11 依赖见 `backend/requirements.txt`，DDL 位于 `backend/migrations/`（040 起为试摆与现场票增加训练范围判定留痕），领域路由、存储规则及模型在 `backend/domain/`，JWT、审计和任务队列在 `backend/core/`。项目采用 MIT 许可。
 
 ## 演示账号
 
@@ -41,12 +41,16 @@ curl -fsS -X POST http://127.0.0.1:18421/auth/login \
 1. 08:20 在 `GET /tiles` 核对 `WK-21` 一版与 `WK-25` 二版，共 60 条雨槽读数。
 2. 08:50 查 `GET /tiles/{id}/rain-trials`，确认 `wk-1-tray-feb05.csv` 为 `WK-21` 留出日记录。
 3. 09:10 向 `POST /tiles/{id}/calibrations` 提交拟合，在 `GET /jobs/{id}` 查结果。
-4. 10:20 给恩宁路 29 号南跨 `ENNING-29B` 提交 26°、90 mm/h、2 m/s 的试摆。保护边界距墙 930 mm，超线结果留档并转复样。
-5. 14:15 录入低雨强候选的现场票。雨强与风速需落在复测容差内。试摆第二版落点 951 mm 时仍要复样，第三版可录 802 mm 与 825 mm 两张现场票。
+4. 10:20 给恩宁路 29 号南跨 `ENNING-29B` 提交 26°、90 mm/h、2 m/s 的试摆。保护边界距墙 930 mm，超线结果留档并转复样；坡度、雨强、横风联合点越出该版拟合训练范围的试摆同样直接留档转复样。
+5. 14:15 录入低雨强候选的现场票。雨强与风速需落在复测容差内，并按同一训练范围核验。试摆第二版落点 951 mm 时仍要复样，第三版可录 802 mm 与 825 mm 两张现场票；超范围的票留档但不计入签字，可在 `GET /fittings/{id}` 的 `excluded_tickets` 查询。
 6. 16:00 由班长调用 `POST /fittings/{id}/sign` 认证第三版。施工队在 `GET /fittings/{id}` 查看摆角、模型估计、现场票和签名。
 
 ## 拟合口径
 
 Worker 用坡度、雨强、横风、坡度与雨强的乘积拟合滴水距瓦唇的水平距离。模型为标准化岭回归，正则系数 0.75。最后一个台架自然日整组留出，训练样本只来自更早的台架日。模型保留标准化参数、系数、截距、输入范围和留出绝对误差。
 
-现场估计将瓦唇投影和预测距离相加，再加留出绝对误差的经验 P90 作为选样裕度。瓦版数据太少、留出日工况超出训练范围或者候选角度需外推时，服务会拒绝计算。超保护边界的候选留档为复样。签发须有两组符合计划雨强和横风容差的现场票，且测量录入人和签发人不同。模拟数据用固定公式和确定性偏差生成，模型和现场票用于演练业务顺序。
+现场估计将瓦唇投影和预测距离相加，再加留出绝对误差的经验 P90 作为选样裕度。瓦版数据太少或留出日工况超出训练范围时，worker 拒绝出模。试摆把坡度、雨强、横风作为联合点对照该版拟合的训练范围：落在范围外时不做外推，整版留档为复样（`within_calibration_range=false` 并写明越界的工况轴和上下限），可直接提交下一版；落在范围内但估计上沿越过保护边界的候选同样留档为复样。
+
+现场票按同一份训练范围校验雨强与横风，并仍须满足计划雨强 ±8 mm/h、横风 ±1 m/s 的复测容差。越出训练范围或越过保护线的票一律留档，`counts_for_signoff=false` 并记录原因，不作为签字凭据；`GET /fittings/{id}` 的 `excluded_tickets` 可逐票查询哪些票没算数。签发要求试摆本身在范围内、至少两张在范围内且由签发人以外人员录入的现场票；测量录入人和签发人不同。
+
+每份拟合在提交时按当时最大读数 ID 冻结样本（`sample_through_id`），worker 中断、失败重跑或排队期间新增台架读数都不会改动旧拟合的样本与范围；新读数只会产生下一份拟合。模拟数据用固定公式和确定性偏差生成，模型和现场票用于演练业务顺序。

@@ -59,10 +59,28 @@ def fit_curve(rows):
     }
 
 
+def out_of_range_fields(model, weather):
+    """Return every covariate whose value leaves the calibration envelope.
+
+    The rig may have exercised heavy rain and strong crosswind in separate
+    sessions; a combined street point can still sit outside the convex region
+    the fitted model was trained on. Only covariates present in ``weather``
+    are evaluated, so a field ticket carrying just rainfall and crosswind is
+    checked on those two axes while a trial proposal is checked on all three.
+    Each offending field is reported so the caller can archive the point with
+    the reason instead of silently trusting an extrapolation.
+    """
+    return [
+        field
+        for field, (low, high) in model["training_limits"].items()
+        if field in weather and not low <= weather[field] <= high
+    ]
+
+
 def predict_mm(model, weather):
-    for field, (low, high) in model["training_limits"].items():
-        if not low <= weather[field] <= high:
-            raise DomainError(409, f"{field} lies outside the rig calibration range")
+    outside = out_of_range_fields(model, weather)
+    if outside:
+        raise DomainError(409, f"{outside[0]} lies outside the rig calibration range")
     normalized = (
         (value - center) / scale
         for value, center, scale in zip(vector(weather), model["centers"], model["scales"], strict=True)

@@ -39,20 +39,37 @@ def latest_trial(conn, span_id):
     ).fetchone()
 
 
-def insert_trial(conn, span_id, revision, form, predicted, upper, rejection):
+def insert_trial(conn, span_id, revision, form, predicted, upper, rejection,
+                 within_range=True, range_rejection=None):
     return conn.execute(
         """
         INSERT INTO span_trials(span_id,revision,calibration_id,slope_deg,rain_mm_h,crosswind_m_s,
-                                predicted_from_wall_mm,estimated_upper_mm,status,rejection)
-        VALUES (%(span_id)s,%(revision)s,%(calibration_id)s,%(slope_deg)s,%(rain_mm_h)s,%(crosswind_m_s)s,
-                %(predicted)s,%(upper)s,%(status)s,%(rejection)s) RETURNING *
+                                predicted_from_wall_mm,estimated_upper_mm,status,rejection,
+                                within_calibration_range,range_rejection)
+        VALUES (%(span_id)s,%(revision)s,%(calibration_id)s,%(slope_deg)s,%(rain_mm_h,%(crosswind_m_s)s,
+                %(predicted)s,%(upper)s,%(status)s,%(rejection)s,
+                %(within_range)s,%(range_rejection)s) RETURNING *
         """,
         {
             **form.model_dump(), "span_id": span_id, "revision": revision,
             "predicted": predicted, "upper": upper, "rejection": rejection,
             "status": "retest_required" if rejection else "awaiting_field",
+            "within_range": within_range, "range_rejection": range_rejection,
         },
     ).fetchone()
+
+
+def insert_out_of_range_trial(conn, span_id, revision, form, range_rejection):
+    """Archive a trial whose weather point extrapolates beyond the fit.
+
+    Nothing was predicted, so the estimate columns carry zeros purely to
+    satisfy their NOT NULL / CHECK constraints; the rejection text and flag
+    explain why the revision must be re-sampled.
+    """
+    return insert_trial(
+        conn, span_id, revision, form, 0.0, 0.0, range_rejection,
+        within_range=False, range_rejection=range_rejection,
+    )
 
 
 def trial(conn, trial_id, *, lock=False):
